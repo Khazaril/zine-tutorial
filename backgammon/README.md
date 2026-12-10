@@ -26,4 +26,8 @@ Host the `backgammon/` folder on any HTTPS site (GitHub Pages works), open it in
 ## Tests
     node backgammon/tests/engine.test.js
 
-This checks the rules edge cases and runs self-play games that check checker counts and legal moves.
+To rebuild the single-file version (`backgammon-standalone.html`) after changes:
+
+    python3 backgammon/build-standalone.py
+
+The tests check the rules edge cases and runs self-play games that check checker counts and legal moves.
