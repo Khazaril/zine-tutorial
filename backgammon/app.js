@@ -53,6 +53,7 @@
   let busy = false;      // animation / computer turn in progress
   let portrait = false;
   let animDice = null;   // dice faces shown while rolling
+  let cubeHit = null;    // tap target for the cube
 
   const $ = (id) => document.getElementById(id);
   const svg = $('board'), wrap = $('boardWrap');
@@ -72,15 +73,17 @@
     return (a[0] % 6) + 1;
   }
 
-  function newGame(mode, level, keepScore) {
+  function newGame(mode, level, keepScore, cubeOn) {
     const score = keepScore && G ? G.score : [0, 0];
+    if (cubeOn === undefined) cubeOn = G ? G.cubeOn : true;
     G = {
       v: 1, mode, level,
       board: E.initialState(),
       turn: WHITE, phase: 'opening',
       dice: [], rolled: [], openDice: null,
       history: [], turnStart: null,
-      score, winner: -1, winPts: 0,
+      score, winner: -1, winPts: 0, winKind: 0,
+      cubeOn, cube: { value: 1, owner: -1 }, offer: null,
       note: '',
     };
     sel = null; dests = null; busy = false;
@@ -94,7 +97,13 @@
   function load() {
     try {
       const g = JSON.parse(localStorage.getItem(SAVE_KEY));
-      if (g && g.v === 1 && g.board && g.board.pts && g.board.pts.length === 24) return g;
+      if (g && g.v === 1 && g.board && g.board.pts && g.board.pts.length === 24) {
+        // Games saved before the doubling cube existed.
+        if (g.cubeOn === undefined) g.cubeOn = true;
+        if (!g.cube) g.cube = { value: 1, owner: -1 };
+        if (g.offer === undefined) g.offer = null;
+        return g;
+      }
     } catch (e) { /* ignore */ }
     return null;
   }
@@ -247,8 +256,29 @@
       }
     }
 
+    // Doubling cube: centred on the bar showing 64, or on its owner's side of the tray.
+    if (G.cubeOn) {
+      let cx = BAR_X, cy = H / 2, label = 64, glow = false;
+      if (G.offer) {
+        const c = diceCenter(G.offer.from);
+        cx = c.x; cy = c.y; label = G.cube.value * 2; glow = true;
+      } else if (G.cube.owner !== -1) {
+        cx = (TRAY_L + TRAY_R) / 2; cy = G.cube.owner === WHITE ? H / 2 + 46 : H / 2 - 46; label = G.cube.value;
+      }
+      const cs = glow ? 70 : 54;
+      if (glow || canHumanDouble()) out.push(`<rect x="${cx - cs / 2 - 6}" y="${cy - cs / 2 - 6}" width="${cs + 12}" height="${cs + 12}" rx="14" fill="#ffd166" opacity=".55" class="dest"/>`);
+      out.push(`<rect x="${cx - cs / 2}" y="${cy - cs / 2 + 3}" width="${cs}" height="${cs}" rx="10" fill="rgba(0,0,0,.4)"/>` +
+        `<rect x="${cx - cs / 2}" y="${cy - cs / 2}" width="${cs}" height="${cs}" rx="10" fill="#f6efe0" stroke="#a8916a" stroke-width="1.5"/>` +
+        text(cx, cy + 1, label, `font-size="${glow ? 34 : label > 9 ? 22 : 27}" font-weight="800" fill="#2a1a05"`));
+      cubeHit = { x: cx - cs / 2 - 8, y: cy - cs / 2 - 8, s: cs + 16 };
+    } else {
+      cubeHit = null;
+    }
+
     // Dice.
-    if (animDice) {
+    if (G.offer) {
+      // The offered cube sits where the dice would go.
+    } else if (animDice) {
       if (G.phase === 'opening') {
         out.push(diceRow(WHITE, [animDice[0]]));
         out.push(diceRow(BLACK, [animDice[1]]));
@@ -268,7 +298,7 @@
     }
 
     // "Tap to roll" prompt.
-    if (!busy && !animDice && isHuman(G.turn) && (G.phase === 'roll' || G.phase === 'opening')) {
+    if (!busy && !animDice && !G.offer && isHuman(G.turn) && (G.phase === 'roll' || G.phase === 'opening')) {
       const c = G.phase === 'opening' ? { x: PLAY_L + HALF + BAR_W + HALF / 2, y: H / 2 } : diceCenter(G.turn);
       const pw = portrait ? 62 : 190, ph = portrait ? 190 : 62;
       out.push(`<g class="rollpill"><rect x="${c.x - pw / 2}" y="${c.y - ph / 2}" width="${pw}" height="${ph}" rx="31" fill="#e8b04a" stroke="rgba(0,0,0,.25)" stroke-width="2"/>` +
@@ -282,6 +312,7 @@
     }
     out.push(`<rect class="hit" data-loc="${BAR}" x="${PLAY_L + HALF}" y="0" width="${BAR_W}" height="${H}"/>`);
     out.push(`<rect class="hit" data-loc="${OFF}" x="${TRAY_L - GAP / 2}" y="0" width="${W - TRAY_L + GAP / 2}" height="${H}"/>`);
+    if (cubeHit && canHumanDouble()) out.push(`<rect class="hit" data-loc="cube" x="${cubeHit.x}" y="${cubeHit.y}" width="${cubeHit.s}" height="${cubeHit.s}"/>`);
 
     out.push('<g id="fly"></g></g>');
     svg.innerHTML = out.join('');
@@ -316,9 +347,16 @@
       case 'opening':
         if (G.openDice && G.openDice[0] === G.openDice[1]) return `Both rolled <b>${G.openDice[0]}</b>. Roll again.`;
         return 'Roll to start. The higher die moves first.';
-      case 'roll':
+      case 'roll': {
+        if (G.offer) {
+          const taker = 1 - G.offer.from;
+          if (!isHuman(taker)) return 'Computer is thinking about your double…';
+          return `${playerName(G.offer.from) === 'You' ? 'You offer' : playerName(G.offer.from) + ' offers'} a double to <b>${G.cube.value * 2}</b>.`;
+        }
         if (!isHuman(G.turn)) return note + `${who} is rolling…`;
-        return note + (you ? '<b>Your turn.</b> Tap Roll.' : `<b>${who}</b> to roll.`);
+        const dbl = canHumanDouble() ? `, or double to <b>${G.cube.value * 2}</b>` : '';
+        return note + (you ? `<b>Your turn.</b> Roll${dbl}.` : `<b>${who}</b> to roll${dbl}.`);
+      }
       case 'move': {
         const roll = `<b>${G.rolled[0]}–${G.rolled[1]}</b>`;
         if (!isHuman(G.turn)) return note + `${who} rolled ${roll}…`;
@@ -334,7 +372,9 @@
       case 'over': {
         const kinds = ['', 'a single game', 'a gammon', 'a backgammon'];
         const w = playerName(G.winner);
-        return `<b>${w === 'You' ? 'You win' : w + ' wins'}</b> with ${kinds[G.winPts]}.`;
+        const wins = `<b>${w === 'You' ? 'You win' : w + ' wins'}</b>`;
+        if (!G.winKind) return `${playerName(1 - G.winner)} dropped the double. ${wins} ${G.winPts} point${G.winPts > 1 ? 's' : ''}.`;
+        return `${wins} with ${kinds[G.winKind]} (+${G.winPts}).`;
       }
     }
     return '';
@@ -365,6 +405,17 @@
       main.textContent = 'Roll'; main.disabled = true;
     }
     undo.disabled = busy || G.phase !== 'move' || !human || !G.history.length;
+
+    const dbl = $('doubleBtn');
+    dbl.hidden = !canHumanDouble();
+    dbl.textContent = `Double to ${G.cube.value * 2}`;
+    undo.hidden = !dbl.hidden;
+    if (G.offer) main.disabled = true;
+  }
+
+  function canHumanDouble() {
+    return !!G && G.cubeOn && G.phase === 'roll' && !busy && !animDice && !G.offer &&
+      isHuman(G.turn) && E.canDouble(G.cube, G.turn);
   }
 
   // ---------------------------------------------------------------------------
@@ -520,8 +571,74 @@
     G.turnStart = E.clone(G.board);
     save();
     render();
-    if (!isHuman(G.turn)) setTimeout(roll, 600);
+    if (!isHuman(G.turn)) setTimeout(computerPreRoll, 600);
   }
+
+  const paint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+
+  // ---- doubling cube ----
+  async function computerPreRoll() {
+    if (!G || G.phase !== 'roll' || isHuman(G.turn) || busy) return;
+    if (G.cubeOn && !G.offer && E.canDouble(G.cube, G.turn)) {
+      busy = true; render(); await paint();
+      const d = E.shouldDouble(G.board, G.turn, G.level);
+      busy = false;
+      if (d) {
+        G.offer = { from: G.turn };
+        save(); render();
+        showOffer();
+        return;
+      }
+    }
+    roll();
+  }
+
+  function offerDouble() {
+    if (!canHumanDouble()) return;
+    G.offer = { from: G.turn };
+    G.note = '';
+    sel = null; dests = null;
+    save(); render();
+    respondToOffer();
+  }
+
+  async function respondToOffer() {
+    const taker = 1 - G.offer.from;
+    if (isHuman(taker)) { showOffer(); return; }
+    busy = true; render();
+    await sleep(800); await paint();
+    const take = E.shouldTake(G.board, taker, G.level);
+    busy = false;
+    resolveOffer(take);
+  }
+
+  function showOffer() {
+    const from = G.offer.from, taker = 1 - from;
+    const cur = G.cube.value, v = cur * 2;
+    const pts = (n) => `${n} point${n > 1 ? 's' : ''}`;
+    $('offerCube').textContent = v;
+    $('offerTitle').textContent = `${playerName(from)} double${playerName(from) === 'You' ? '' : 's'}`;
+    $('offerText').innerHTML = G.mode === 'ai'
+      ? `<b>Take</b> to play on for ${pts(v)} (gammons count double), or <b>drop</b> and give up ${pts(cur)} now.`
+      : `${playerName(taker)}: <b>take</b> to play on for ${pts(v)}, or <b>drop</b> and lose ${pts(cur)} now.`;
+    show('offer');
+  }
+
+  function resolveOffer(take) {
+    const from = G.offer.from, taker = 1 - from;
+    hideAll();
+    G.offer = null;
+    if (!take) { finishGame({ dropBy: taker }); return; }
+    G.cube = { value: G.cube.value * 2, owner: taker };
+    const name = playerName(taker);
+    G.note = `${name === 'You' ? 'You take' : name + ' takes'}: the cube is at ${G.cube.value}.`;
+    save(); render();
+    if (!isHuman(G.turn)) setTimeout(roll, 700);
+  }
+
+  $('takeBtn').addEventListener('click', () => { if (G && G.offer) resolveOffer(true); });
+  $('dropBtn').addEventListener('click', () => { if (G && G.offer) resolveOffer(false); });
+  $('doubleBtn').addEventListener('click', offerDouble);
 
   async function computerTurn() {
     busy = true;
@@ -550,10 +667,12 @@
     endTurn();
   }
 
-  function finishGame() {
-    const w = E.winner(G.board), v = E.winValue(G.board, w);
-    G.score[w] += v;
-    G.phase = 'over'; G.winner = w; G.winPts = v; G.note = '';
+  function finishGame(drop) {
+    let w, kind, pts;
+    if (drop) { w = 1 - drop.dropBy; kind = 0; pts = G.cube.value; }
+    else { w = E.winner(G.board); kind = E.winValue(G.board, w); pts = kind * (G.cubeOn ? G.cube.value : 1); }
+    G.score[w] += pts;
+    G.phase = 'over'; G.winner = w; G.winPts = pts; G.winKind = kind; G.note = '';
     sel = null; dests = null;
     save();
     render();
@@ -568,7 +687,11 @@
     const s = G.mode === 'ai'
       ? `You ${G.score[WHITE]} – ${G.score[BLACK]} Computer`
       : `White ${G.score[WHITE]} – ${G.score[BLACK]} Black`;
-    $('overText').innerHTML = `${kinds[G.winPts]}: +${G.winPts} point${G.winPts > 1 ? 's' : ''}.<br>${s}`;
+    const plus = `+${G.winPts} point${G.winPts > 1 ? 's' : ''}`;
+    const how = !G.winKind
+      ? `${playerName(1 - w)} declined the double: ${plus}.`
+      : `${kinds[G.winKind]}${G.cubeOn && G.cube.value > 1 ? ` × cube ${G.cube.value}` : ''}: ${plus}.`;
+    $('overText').innerHTML = `${how}<br>${s}`;
     show('over');
   }
 
@@ -576,7 +699,8 @@
   // Input
   // ---------------------------------------------------------------------------
   function onBoardTap(loc) {
-    if (busy || !G || G.phase === 'over') return;
+    if (busy || !G || G.phase === 'over' || G.offer) return;
+    if (loc === 'cube') { offerDouble(); return; }
     if (G.phase === 'opening' || G.phase === 'roll') { if (isHuman(G.turn)) roll(); return; }
     if (G.phase !== 'move' || !isHuman(G.turn)) return;
 
@@ -597,11 +721,11 @@
     const el = e.target.closest('[data-loc]');
     if (!el) { onBoardTap(null); return; }
     const raw = el.getAttribute('data-loc');
-    onBoardTap(raw === BAR || raw === OFF ? raw : Number(raw));
+    onBoardTap(raw === BAR || raw === OFF || raw === 'cube' ? raw : Number(raw));
   });
 
   $('mainBtn').addEventListener('click', () => {
-    if (!G || busy) return;
+    if (!G || busy || G.offer) return;
     if (G.phase === 'over') { newGame(G.mode, G.level, true); return; }
     if (G.phase === 'opening' || G.phase === 'roll') { roll(); return; }
     if (G.phase === 'move' && isHuman(G.turn) && !allowed().length) endTurn();
@@ -610,9 +734,10 @@
 
   document.addEventListener('keydown', (e) => {
     if (document.querySelector('.modal:not([hidden])')) {
-      if (e.key === 'Escape') hideAll();
+      if (e.key === 'Escape') closeModals();
       return;
     }
+    if (e.key === 'd') { offerDouble(); return; }
     if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); $('mainBtn').click(); }
     else if (e.key === 'Backspace' || e.key === 'u' || (e.key === 'z' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); undo(); }
     else if (e.key === 'Escape') { sel = null; dests = null; render(); }
@@ -621,10 +746,16 @@
   // ---------------------------------------------------------------------------
   // Menus
   // ---------------------------------------------------------------------------
-  const choice = { mode: 'ai', level: 'normal' };
+  const choice = { mode: 'ai', level: 'normal', cube: 'on' };
 
   function show(id) { hideAll(); $(id).hidden = false; }
   function hideAll() { for (const m of document.querySelectorAll('.modal')) m.hidden = true; }
+  /** Close dialogs, but never lose a pending take/drop decision. */
+  function closeModals() {
+    hideAll();
+    if (G && G.offer && isHuman(1 - G.offer.from)) showOffer();
+  }
+  function menuChoice() { choice.mode = G.mode; choice.level = G.level; choice.cube = G.cubeOn ? 'on' : 'off'; syncSeg(); }
 
   function syncSeg() {
     for (const seg of document.querySelectorAll('.seg')) {
@@ -643,28 +774,28 @@
   }
 
   $('menuBtn').addEventListener('click', () => {
-    choice.mode = G.mode; choice.level = G.level;
-    syncSeg();
+    menuChoice();
     show('menu');
   });
   $('newGameBtn').addEventListener('click', () => {
     if (busy) return;
-    const same = choice.mode === G.mode && choice.level === G.level;
+    const cubeOn = choice.cube === 'on';
+    const same = choice.mode === G.mode && choice.level === G.level && cubeOn === G.cubeOn;
     hideAll();
-    newGame(choice.mode, choice.level, same);
+    newGame(choice.mode, choice.level, same, cubeOn);
   });
-  $('closeMenuBtn').addEventListener('click', hideAll);
+  $('closeMenuBtn').addEventListener('click', closeModals);
   $('rulesBtn').addEventListener('click', () => show('rules'));
-  $('closeRulesBtn').addEventListener('click', hideAll);
+  $('closeRulesBtn').addEventListener('click', closeModals);
   $('resetScoreBtn').addEventListener('click', () => {
     G.score = [0, 0]; save(); render();
     $('resetScoreBtn').textContent = 'Score reset';
     setTimeout(() => { $('resetScoreBtn').textContent = 'Reset score'; }, 1200);
   });
   $('againBtn').addEventListener('click', () => { hideAll(); newGame(G.mode, G.level, true); });
-  $('overMenuBtn').addEventListener('click', () => { choice.mode = G.mode; choice.level = G.level; syncSeg(); show('menu'); });
+  $('overMenuBtn').addEventListener('click', () => { menuChoice(); show('menu'); });
   for (const m of document.querySelectorAll('.modal')) {
-    m.addEventListener('click', (e) => { if (e.target === m) hideAll(); });
+    m.addEventListener('click', (e) => { if (e.target === m && m.id !== 'offer') closeModals(); });
   }
 
   // ---------------------------------------------------------------------------
@@ -675,12 +806,16 @@
   const saved = load();
   if (saved) {
     G = saved;
-    // A computer turn that was interrupted restarts from the top of its turn.
-    if (!isHuman(G.turn) && (G.phase === 'move' || G.phase === 'roll')) {
+    if (G.offer) {
+      // A double was on the table when the app closed.
+      render();
+      if (isHuman(1 - G.offer.from)) showOffer(); else respondToOffer();
+    } else if (!isHuman(G.turn) && (G.phase === 'move' || G.phase === 'roll')) {
+      // A computer turn that was interrupted restarts from the top of its turn.
       if (G.turnStart) G.board = G.turnStart;
       G.phase = 'roll'; G.dice = []; G.rolled = []; G.history = [];
       render();
-      setTimeout(roll, 700);
+      setTimeout(computerPreRoll, 700);
     } else {
       autoSelectBar();
       render();

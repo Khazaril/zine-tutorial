@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Backgammon</title>
-<meta name="claude:search" content="A complete backgammon board game you play by tapping checkers on a green felt board with ivory and charcoal pieces. Play the computer at three difficulty levels, or pass and play with a friend. Includes dice rolls, hitting, bearing off, undo, gammon scoring and a running match score. Also known as tavla or tables.">
+<meta name="claude:search" content="A complete backgammon board game you play by tapping checkers on a green felt board with ivory and charcoal pieces. Play the computer at three difficulty levels, or pass and play with a friend. Includes dice rolls, hitting, bearing off, a doubling cube, undo, gammon scoring and a running match score. Also known as tavla or tables.">
 <meta name="description" content="Backgammon for iPhone, iPad and the web. Play the computer or a friend.">
 <meta name="theme-color" content="#1c140f">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -41,6 +41,7 @@
   <footer id="bottom">
     <div id="status" aria-live="polite">Tap Roll to start.</div>
     <div class="buttons">
+      <button class="btn" id="doubleBtn" hidden>Double</button>
       <button class="btn" id="undoBtn">Undo</button>
       <button class="btn primary" id="mainBtn">Roll</button>
     </div>
@@ -64,6 +65,13 @@
         <button data-value="easy">Easy</button>
         <button data-value="normal">Normal</button>
         <button data-value="hard">Hard</button>
+      </div>
+    </div>
+    <div class="field">
+      <div class="label">Doubling cube</div>
+      <div class="seg" data-name="cube">
+        <button data-value="on">On</button>
+        <button data-value="off">Off</button>
       </div>
     </div>
     <div class="row">
@@ -90,10 +98,23 @@
       <li>Checkers on the bar must re-enter in your opponent's home board before you can move anything else.</li>
       <li>You must use both dice if you can. If you can only use one, you must use the larger one.</li>
       <li><b>Bearing off:</b> once all your checkers are home, tap a checker and then the tray on the right.</li>
-      <li><b>Scoring:</b> 1 point for a win, 2 for a <i>gammon</i> (the loser bore off none), 3 for a <i>backgammon</i> (the loser also has a checker on the bar or in the winner's home board).</li>
+      <li><b>Doubling cube:</b> before you roll, you can double the stakes: tap <b>Double</b> or the cube. Your opponent either <i>takes</i> and plays on for twice as much (and then only they can double next), or <i>drops</i> and loses the current stake right away. You can turn the cube off in the menu.</li>
+      <li><b>Scoring:</b> 1 point for a win, 2 for a <i>gammon</i> (the loser bore off none), 3 for a <i>backgammon</i> (the loser also has a checker on the bar or in the winner's home board), times the value of the cube.</li>
     </ul>
     <p class="hint">On iPhone or iPad: tap Share, then <b>Add to Home Screen</b>. It plays full-screen and works offline.</p>
     <div class="row"><button class="btn primary wide" id="closeRulesBtn">Got it</button></div>
+  </div>
+</div>
+
+<div class="modal" id="offer" hidden>
+  <div class="sheet center">
+    <div class="cubeicon" id="offerCube">2</div>
+    <h2 id="offerTitle">Computer doubles</h2>
+    <p id="offerText"></p>
+    <div class="row two">
+      <button class="btn" id="dropBtn">Drop</button>
+      <button class="btn primary" id="takeBtn">Take</button>
+    </div>
   </div>
 </div>
 

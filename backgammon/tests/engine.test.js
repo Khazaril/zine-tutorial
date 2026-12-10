@@ -95,3 +95,29 @@ for (let g = 0; g < 100; g++) {
   if (E.winner(s) === 0) normalWins++;
 }
 console.log(`normal beat easy ${normalWins}/100`);
+
+// ---- Doubling cube ----
+{
+  assert(E.canDouble({ value: 1, owner: -1 }, WHITE), 'centred cube');
+  assert(E.canDouble({ value: 2, owner: WHITE }, WHITE), 'owner may redouble');
+  assert(!E.canDouble({ value: 2, owner: BLACK }, WHITE), 'non-owner may not');
+  assert(!E.canDouble({ value: 64, owner: WHITE }, WHITE), 'cube tops out at 64');
+  // Win probabilities are monotone and sane.
+  const start = E.winProbOnRoll(E.initialState(), WHITE);
+  assert(start > 0.4 && start < 0.65, 'opening position is close to even: ' + start);
+  assert(!E.shouldDouble(E.initialState(), WHITE, 'normal'), 'no double at the start');
+  assert(E.shouldTake(E.initialState(), BLACK, 'normal'), 'easy take at the start');
+  // White crushing in a race: double, and Black drops.
+  const r = empty(); r.off[0] = 5; r.pts[2] = 5; r.pts[4] = 5; r.pts[20] = -5; r.pts[19] = -5; r.pts[18] = -5;
+  assert(E.shouldDouble(r, WHITE, 'normal'), 'double when far ahead in a race');
+  assert(!E.shouldTake(r, BLACK, 'normal'), 'drop when far behind in a race');
+  // Black has 3 checkers on the bar against a 5-point board: White should double, Black should drop.
+  const c = E.initialState();
+  c.pts[0] = 0; c.pts[11] = -4; c.bar[1] = 3;
+  c.pts[5] = 3; c.pts[4] = 2; c.pts[3] = 2; c.pts[2] = 2; c.pts[1] = 2; c.pts[7] = 2; c.pts[12] = 2; c.pts[23] = 0;
+  assert.strictEqual(E.checkerTotal(c, 0), 15); assert.strictEqual(E.checkerTotal(c, 1), 15);
+  const pc = E.winProbOnRoll(c, WHITE);
+  assert(pc > 0.7, 'closeout is a big favourite: ' + pc);
+  assert(!E.shouldTake(c, BLACK, 'normal'), 'drop a closeout');
+  console.log('cube ok (start', start.toFixed(2) + ', closeout', pc.toFixed(2) + ')');
+}

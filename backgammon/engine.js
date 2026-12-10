@@ -360,6 +360,98 @@
     return best.t;
   }
 
+  // ---------------------------------------------------------------------------
+  // Doubling cube. Win chances come from the evaluation, mapped to a probability
+  // with logistic curves fitted on self-play games (see tests/calibrate-cube.js).
+  // ---------------------------------------------------------------------------
+
+  function hasContact(s) {
+    // White's rearmost checker vs Black's rearmost, in board indices.
+    let wBack = -1, bBack = 24;
+    if (s.bar[WHITE]) wBack = 24; else for (let i = 23; i >= 0; i--) if (s.pts[i] > 0) { wBack = i; break; }
+    if (s.bar[BLACK]) bBack = -1; else for (let i = 0; i < 24; i++) if (s.pts[i] < 0) { bBack = i; break; }
+    return wBack > bBack;
+  }
+
+  // Measured tables: [feature, P(mover wins)], monotone, interpolated linearly.
+  // Regenerate with: node backgammon/tests/calibrate-cube.js
+  const CAL = {
+    contact: [[-120.128,0.148],[-70.663,0.184],[-52.461,0.186],[-41.673,0.188],[-30.121,0.286],[-20.779,0.297],[-15.822,0.407],[-4.157,0.441],[9.584,0.503],[19.329,0.635],[23.462,0.648],[27.82,0.656],[35.584,0.701],[45.085,0.716],[52.938,0.77],[61.318,0.783],[78.953,0.815],[125.368,0.841]],
+    race: [[-7.137,0],[-5.479,0],[-4.506,0],[-3.797,0],[-3.195,0],[-2.553,0],[-1.981,0],[-1.369,0.021],[-0.674,0.138],[0.117,0.301],[0.99,0.507],[1.935,0.607],[2.763,0.868],[3.437,0.979],[4.155,1],[4.711,1],[5.341,1],[6.039,1],[7.191,1],[8.83,1]],
+  };
+
+  function interp(table, x) {
+    if (!table.length) return 0.5;
+    if (x <= table[0][0]) return table[0][1];
+    for (let i = 1; i < table.length; i++) {
+      if (x <= table[i][0]) {
+        const [x0, y0] = table[i - 1], [x1, y1] = table[i];
+        return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+      }
+    }
+    return table[table.length - 1][1];
+  }
+
+  /** Keith count: pip count adjusted for wasted pips in the bear-off. */
+  function keithCount(s, p) {
+    const f = frame(s, p);
+    let k = pipCount(s, p);
+    k += 2 * Math.max(0, f.me[0] - 1) + Math.max(0, f.me[1] - 1) + Math.max(0, f.me[2] - 3);
+    for (let i = 3; i < 6; i++) if (!f.me[i]) k += 1;
+    return k;
+  }
+
+  /** Feature used for the win-probability table, for the player who just moved. */
+  function cubeFeature(s, mover) {
+    if (hasContact(s)) return { race: false, x: evaluate(s, mover) };
+    const mine = keithCount(s, mover), theirs = keithCount(s, 1 - mover);
+    // The opponent is on roll: give them the usual one-seventh-ish edge.
+    return { race: true, x: (theirs * 8 / 7 - mine) / Math.sqrt(mine + theirs + 1) };
+  }
+
+  /** Chance that `mover` wins, just after `mover` finished a turn (opponent to roll). */
+  function winProbAfterMove(s, mover) {
+    const w = winner(s);
+    if (w >= 0) return w === mover ? 1 : 0;
+    const f = cubeFeature(s, mover);
+    return interp(f.race ? CAL.race : CAL.contact, f.x);
+  }
+
+  /** Chance that p wins when p is about to roll: average over all 21 rolls of p's best play. */
+  function winProbOnRoll(s, p) {
+    let total = 0;
+    for (const r of ALL_ROLLS) {
+      const t = chooseTurn(s, p, r.dice, 'normal');
+      total += r.weight * winProbAfterMove(t.state, p);
+    }
+    return total / 36;
+  }
+
+  function canDouble(cube, p) {
+    return cube.value < 64 && (cube.owner === -1 || cube.owner === p);
+  }
+
+  /**
+   * Should p (about to roll) offer a double? Money-game thresholds: double from
+   * about 68%; with contact, play on for the gammon when far ahead ("too good").
+   */
+  function shouldDouble(s, p, level, rng) {
+    rng = rng || Math.random;
+    let prob = winProbOnRoll(s, p);
+    if (level === 'easy') prob += (rng() - 0.5) * 0.2;
+    const contact = hasContact(s);
+    if (contact && prob > 0.9) return false;
+    return prob >= (contact ? 0.7 : 0.68);
+  }
+
+  /** Should `taker` accept a double from the player about to roll? */
+  function shouldTake(s, taker, level, rng) {
+    rng = rng || Math.random;
+    let prob = 1 - winProbOnRoll(s, 1 - taker);
+    if (level === 'easy') prob += (rng() - 0.5) * 0.2;
+    return prob >= (hasContact(s) ? 0.27 : 0.23);
+  }
+
   const api = {
     WHITE, BLACK, BAR, OFF,
     initialState, clone, own, opp, stateKey, allHome,
@@ -367,6 +459,7 @@
     maxPlayable, allowedMoves, legalTurns,
     winner, winValue, pipCount, checkerTotal,
     evaluate, chooseTurn,
+    hasContact, cubeFeature, winProbAfterMove, winProbOnRoll, canDouble, shouldDouble, shouldTake, CAL,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
