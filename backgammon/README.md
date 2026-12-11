@@ -8,7 +8,7 @@ plain HTML, CSS and JavaScript with no build step and no dependencies.
 - Full rules: entering from the bar, hitting, bearing off, doubles played four times,
   "use both dice if you can" and "play the larger die" rules, gammons and backgammons.
 - Tap a checker, then tap a glowing point. Moves that use both dice are offered in one tap.
-  Undo works until you tap Done.
+  Your turn passes by itself once your last die is played, after a short pause in which you can still tap Undo.
 - The board turns vertical on portrait phones and moves the panels to the sides on landscape phones.
 - The game and score are saved automatically. Close the app and pick up where you left off.
 - Works offline once installed.

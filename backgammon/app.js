@@ -87,6 +87,7 @@
       note: '',
     };
     sel = null; dests = null; busy = false;
+    cancelAutoEnd();
     save();
     render();
   }
@@ -363,7 +364,7 @@
         const a = allowed();
         const lead = (you ? 'You rolled ' : `${who} rolled `) + roll + '. ';
         if (!a.length) {
-          return G.history.length ? note + 'Turn complete. Tap <b>Done</b>.' : note + lead + 'No legal moves. Tap <b>Pass</b>.';
+          return G.history.length ? note + 'Turn complete.' : note + lead + '<b>No legal moves.</b>';
         }
         if (G.board.bar[G.turn]) return note + lead + 'Enter from the bar.';
         if (sel !== null) return note + 'Tap a glowing point.';
@@ -397,10 +398,7 @@
     } else if (G.phase === 'opening' || G.phase === 'roll') {
       main.textContent = 'Roll'; main.disabled = busy || !human;
     } else if (G.phase === 'move' && human) {
-      const done = !busy && allowed().length === 0;
-      main.textContent = done && !G.history.length ? 'Pass' : 'Done';
-      main.disabled = !done;
-      if (done) main.classList.add('pulse');
+      main.textContent = 'Roll'; main.disabled = true;
     } else {
       main.textContent = 'Roll'; main.disabled = true;
     }
@@ -410,6 +408,8 @@
     dbl.hidden = !canHumanDouble();
     dbl.textContent = `Double to ${G.cube.value * 2}`;
     undo.hidden = !dbl.hidden;
+    // While you move, the only button is Undo: the turn passes by itself.
+    main.hidden = G.phase === 'move' && human;
     if (G.offer) main.disabled = true;
   }
 
@@ -500,6 +500,23 @@
     }
   }
 
+  // ---- automatic end of turn ----
+  let autoEndTimer = null;
+  const AUTO_END_MS = 1000;      // after your last move: time to tap Undo
+  const AUTO_PASS_MS = 1800;     // after rolling with no legal moves: time to read why
+
+  function cancelAutoEnd() { clearTimeout(autoEndTimer); autoEndTimer = null; }
+
+  /** If the human has nothing left to play, end the turn after a short pause. */
+  function scheduleAutoEnd(ms) {
+    cancelAutoEnd();
+    if (!G || G.phase !== 'move' || !isHuman(G.turn) || allowed().length) return;
+    autoEndTimer = setTimeout(() => {
+      autoEndTimer = null;
+      if (G.phase === 'move' && isHuman(G.turn) && !busy && !allowed().length) endTurn();
+    }, ms);
+  }
+
   function startTurnMoves() {
     G.phase = 'move';
     G.history = [];
@@ -510,6 +527,7 @@
     autoSelectBar();
     save();
     render();
+    scheduleAutoEnd(AUTO_PASS_MS);
   }
 
   function autoSelectBar() {
@@ -551,10 +569,12 @@
     autoSelectBar();
     save();
     render();
+    scheduleAutoEnd(AUTO_END_MS);
   }
 
   function undo() {
     if (busy || !G.history.length || G.phase !== 'move' || !isHuman(G.turn)) return;
+    cancelAutoEnd();
     const h = G.history.pop();
     G.board = h.board; G.dice = h.dice;
     sel = null; dests = null;
@@ -564,6 +584,7 @@
   }
 
   function endTurn() {
+    cancelAutoEnd();
     G.turn = 1 - G.turn;
     G.phase = 'roll';
     G.dice = []; G.rolled = []; G.history = [];
@@ -819,6 +840,7 @@
     } else {
       autoSelectBar();
       render();
+      scheduleAutoEnd(AUTO_PASS_MS);
     }
   } else {
     newGame('ai', 'normal', false);
